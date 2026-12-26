@@ -1,6 +1,8 @@
 {
     "translations": {
         "de": {
+            "Write log %s: requested %s, register %s, before %s, sent %s, device answered %s, read back %s, result: %s": "Schreibprotokoll %s: gewünscht %s, Register %s, vorher %s, gesendet %s, Antwort des Geräts %s, zurückgelesen %s, Ergebnis: %s",
+            "Write log %s: check %d s after writing, register %d reports %d (written: %d)": "Schreibprotokoll %s: Nachkontrolle %d s nach dem Schreiben, Register %d meldet %d (geschrieben: %d)",
             "\"%s\" cannot be changed.": "„%s“ lässt sich nicht ändern.",
             "\"%s\" is not a number.": "„%s“ ist keine Zahl.",
             "\"Heating zone\" is now called \"Heating circuit\" (for newly created variables).": "„Heizzone“ heißt jetzt „Heizkreis“ (bei neu angelegten Variablen).",

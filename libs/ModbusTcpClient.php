@@ -28,6 +28,7 @@ class WPMBHUB_ModbusTcpClient
     public $host;
     public $port;
     public $unitId;
+    public $lastWriteReply = '';
 
     public function __construct($host, $port, $unitId)
     {
@@ -185,6 +186,8 @@ class WPMBHUB_ModbusTcpClient
     {
         $value = (int)$value & 0xFFFF;
         $pdu = $this->transact(pack('Cnn', 6, (int)$reg, $value));
+        // Fuer das Schreibprotokoll: die Antwort des Geraets unveraendert, hexadezimal.
+        $this->lastWriteReply = $pdu === null ? '' : strtoupper(implode(' ', str_split(bin2hex($pdu), 2)));
         if ($pdu === null || strlen($pdu) < 2) {
             return false;
         }

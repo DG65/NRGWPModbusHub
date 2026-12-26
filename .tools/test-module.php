@@ -1707,6 +1707,40 @@ check('Schreiben: Ausnahme des Geräts (Adresse/Wert abgelehnt) wird mit Ausnahm
 proc_close($procE);
 @unlink($scriptE);
 
+// Schreibprotokoll (thorsten1: Sollwert springt zurueck)
+$writeLines = fn () => array_values(array_filter($GLOBALS['ips']['log'], fn ($l) => strpos($l, 'Schreibprotokoll') === 0));
+$rwc = new ReflectionMethod($wm, 'runWriteChecks');
+$rwc->setAccessible(true);
+$gb = new ReflectionMethod($wm, 'GetBuffer');
+$gb->setAccessible(true);
+$sb = new ReflectionMethod($wm, 'SetBuffer');
+$sb->setAccessible(true);
+[$procP, $pipesP, $portP, $scriptP] = startWriteServer('echo');
+$setProp($portP);
+$clearBuf($wm);
+$GLOBALS['ips']['log'] = [];
+$tryAction($wm, 'WarmwasserKomfort', 48);
+$lines = $writeLines();
+check('Protokoll: ein Schreibvorgang ergibt eine Zeile mit Register, Wert vorher, Rohwert, Geräteantwort, Rückleseergebnis und OK', count($lines) === 1
+    && strpos($lines[0], 'WarmwasserKomfort: gewünscht 48, Register 1509, vorher 0, gesendet 480, Antwort des Geräts 06 05 E5 01 E0, zurückgelesen 480, Ergebnis: OK') !== false, implode(' | ', $lines));
+$tryAction($wm, 'WarmwasserKomfort', 49);
+$lines = $writeLines();
+check('Protokoll: auch ein abgelehnter Versuch (30-s-Abstand) steht drin, ohne dass etwas gesendet wurde', count($lines) === 2 && strpos($lines[1], 'gesendet -') !== false && strpos($lines[1], '30 Sekunden') !== false, implode(' | ', $lines));
+$clientP = new WPMBHUB_ModbusTcpClient('127.0.0.1', $portP, 1);
+$GLOBALS['ips']['log'] = [];
+$rwc->invoke($wm, $clientP);
+check('Nachkontrolle: vor Ablauf von 30 s passiert nichts', $writeLines() === []);
+$pend = json_decode($gb->invoke($wm, 'WriteChecks'), true);
+$pend['WarmwasserKomfort']['at'] = time() - 40;
+$sb->invoke($wm, 'WriteChecks', json_encode($pend));
+$rwc->invoke($wm, $clientP);
+$rwc->invoke($wm, $clientP);
+$lines = $writeLines();
+check('Nachkontrolle: nach 30 s genau einmal, mit dem Wert, den das Gerät dann meldet', count($lines) === 1 && preg_match('/Nachkontrolle \d+ s nach dem Schreiben, Register 1509 meldet \d+ \(geschrieben: 480\)/', $lines[0]) === 1, implode(' | ', $lines));
+$clientP->close();
+proc_close($procP);
+@unlink($scriptP);
+
 // Sperre je Instanz: Schreiben wartet 20 s, gibt frei, bei belegter Sperre kein Zugriff aufs Geraet
 [$procL, $pipesL, $portL, $scriptL] = startWriteServer('echo');
 $setProp($portL);

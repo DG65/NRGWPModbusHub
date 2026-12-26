@@ -199,6 +199,7 @@ class WPModbusHub extends IPSModule
     }
 
     private const WRITE_MIN_INTERVAL_S = 30;
+    private const WRITE_CHECK_AFTER_S  = 30;
 
     // Lesen und Schreiben am selben Geraet gegeneinander sperren (SUITE.md Stolperstein 31,
     // Vorlage InverterHub 0.86.0). Viele Modbus-Geraete und Gateways nehmen nur EINE
@@ -311,7 +312,22 @@ class WPModbusHub extends IPSModule
      */
     public function RequestAction($Ident, $Value)
     {
-        $ident = (string)$Ident;
+        // Schreibprotokoll (Fall thorsten1: Warmwasser-Sollwert springt zurueck): jeder Versuch
+        // ergibt genau eine Zeile im Meldungsfenster, auch ein abgelehnter.
+        $trace = ['addr' => '-', 'before' => '-', 'sent' => '-', 'reply' => '-', 'back' => '-'];
+        $result = 'OK';
+        try {
+            $this->writeSetpoint((string)$Ident, $Value, $trace);
+        } catch (\Throwable $e) {
+            $result = $e->getMessage();
+            throw $e;
+        } finally {
+            $this->LogMessage(WPMBHUB_Text::t('Write log %s: requested %s, register %s, before %s, sent %s, device answered %s, read back %s, result: %s', (string)$Ident, is_scalar($Value) ? (string)$Value : gettype($Value), $trace['addr'], $trace['before'], $trace['sent'], $trace['reply'], $trace['back'], $result), KL_NOTIFY);
+        }
+    }
+
+    private function writeSetpoint(string $ident, $Value, array &$trace): void
+    {
         $manufacturer = $this->ReadPropertyString('Manufacturer');
         $def = self::DRIVERS[$manufacturer]['registers'][$ident] ?? null;
         if ($def === null || !isset($def['write'])) {
@@ -337,6 +353,7 @@ class WPModbusHub extends IPSModule
             throw new Exception(WPMBHUB_Text::t('no IP address entered'));
         }
         $scale = $def['scale'] ?? 1;
+        $trace['addr'] = (string)$def['addr'];
         $held = $this->lockEnter(self::LOCK_WAIT_WRITE_MS);
         if (!$held && function_exists('IPS_SemaphoreEnter') && !$this->lockIsStale()) {
             throw new Exception(WPMBHUB_Text::t('The device is busy (a read cycle is running). Please try again in a moment.'));
@@ -345,7 +362,12 @@ class WPModbusHub extends IPSModule
             // Eine Verbindung, ein Wiederholversuch nach kurzer Pause bei Verbindungsfehler.
             for ($attempt = 1; $attempt <= 2; $attempt++) {
                 $client = new WPMBHUB_ModbusTcpClient($host, $this->ReadPropertyInteger('Port'), $this->ReadPropertyInteger('UnitId'));
+                // Vorher lesen (nur fuer das Protokoll), auf derselben Verbindung.
+                $before = $client->readHolding($def['addr'], 1);
+                $trace['before'] = $before === null ? '-' : (string)$client->s16($before, 0);
+                $trace['sent'] = (string)(int)round($target * $scale);
                 $written = $client->writeHolding($def['addr'], (int)round($target * $scale));
+                $trace['reply'] = $client->lastWriteReply === '' ? '-' : $client->lastWriteReply;
                 $error = $written ? '' : $this->describeModbusError($client);
                 $linkProblem = !$written && in_array((string)$client->lastError, ['connect', 'timeout', 'write', 'eof', 'frame'], true);
                 $back = $written ? $client->readHolding($def['addr'], 1) : null;
@@ -370,7 +392,9 @@ class WPModbusHub extends IPSModule
         if ($back === null) {
             throw new Exception(WPMBHUB_Text::t('The value was written, but reading it back failed. The displayed value is updated with the next read cycle.'));
         }
+        $trace['back'] = (string)$client->s16($back, 0);
         $actual = $client->s16($back, 0) / $scale;
+        $this->rememberWriteCheck($ident, (int)$def['addr'], (int)round($target * $scale));
         $this->SetValue($ident, (float)$actual);
         $this->LogMessage(WPMBHUB_Text::t('Setpoint "%s" changed to %s °C by user action (the device reports %s °C).', WPMBHUB_Text::t(WPMBHUB_Drivers::FIELD_CAPTIONS[$ident] ?? $ident), $target, $actual), KL_NOTIFY);
         if (abs($actual - $target) > 0.05) {
@@ -572,6 +596,41 @@ class WPModbusHub extends IPSModule
         ];
     }
 
+    /** Nach einem Schreibvorgang spaeter noch einmal nachsehen, ob das Geraet den Wert behalten hat. */
+    private function rememberWriteCheck(string $ident, int $addr, int $raw): void
+    {
+        $pending = $this->pendingWriteChecks();
+        $pending[$ident] = ['addr' => $addr, 'raw' => $raw, 'at' => time()];
+        $this->SetBuffer('WriteChecks', (string)json_encode($pending));
+    }
+
+    private function pendingWriteChecks(): array
+    {
+        $pending = json_decode((string)$this->GetBuffer('WriteChecks'), true);
+        return is_array($pending) ? $pending : [];
+    }
+
+    private function runWriteChecks(WPMBHUB_ModbusTcpClient $client): void
+    {
+        $pending = $this->pendingWriteChecks();
+        $open = $pending;
+        foreach ($pending as $ident => $check) {
+            $age = time() - (int)$check['at'];
+            if ($age < self::WRITE_CHECK_AFTER_S) {
+                continue;
+            }
+            $regs = $client->readHolding((int)$check['addr'], 1);
+            if ($regs === null) {
+                continue;
+            }
+            $this->LogMessage(WPMBHUB_Text::t('Write log %s: check %d s after writing, register %d reports %d (written: %d)', (string)$ident, $age, (int)$check['addr'], $client->s16($regs, 0), (int)$check['raw']), KL_NOTIFY);
+            unset($open[$ident]);
+        }
+        if (count($open) !== count($pending)) {
+            $this->SetBuffer('WriteChecks', (string)json_encode($open));
+        }
+    }
+
     public function Update(): void
     {
         if (!$this->ReadPropertyBoolean('WPMBHUB_Active')) {
@@ -607,6 +666,7 @@ class WPModbusHub extends IPSModule
         $values = $this->readRegisters($this->activeRegisters($manufacturer), $client);
         if ($values !== null) {
             $this->readControllerCode($client, self::DRIVERS[$manufacturer]);
+            $this->runWriteChecks($client);
         }
         $client->close();
         $this->recordCycle($this->activeRegisters($manufacturer), $values);

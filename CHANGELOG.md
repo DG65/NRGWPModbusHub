@@ -1,5 +1,9 @@
 # Changelog — NRG-Stack WPModbusHub
 
+## 0.10.3 (Build 27) — 26.12.2026 (nur Beta)
+
+- **Schreibprotokoll für die Sollwerte (Fehlersuche, thorsten1: Warmwasser-Sollwert springt zurück).** Jeder Schreibversuch ergibt eine Zeile im Meldungsfenster: gewünschter Wert, Register, Rohwert vorher, gesendeter Rohwert, Antwort des Geräts (hexadezimal), zurückgelesener Rohwert und Ergebnis. Auch abgelehnte Versuche stehen drin. Frühestens 30 s nach dem Schreiben liest der nächste Zyklus das Register noch einmal und schreibt den Stand dazu. Am Schreibweg selbst ändert sich nichts, es kommen nur Lesezugriffe hinzu. Nur `WPModbusHub` (TCP).
+
 ## 0.10.2 (Build 26) — 20.11.2026
 
 - **Vertrag `heatpump` 1.19: `contractType` (Fremdanbindung, SUITE.md).** `GetFunctions()` liefert zusätzlich `contractType => 'heatpump'` (Selbstbeschreibung des Vertrags für fremde Konsumenten wie das EMS), `Type` bleibt als Alias, `contractVersion` ist 1.19. Es ändert sich sonst nichts: dieselben Felder, keine Steuerfelder (kein `failsafeSec`, weil das Modul dem EMS keinen Steuerpunkt anbietet). Prüfstand: neue Prüfung, eine Mutation bestätigt.

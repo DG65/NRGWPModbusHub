@@ -3,9 +3,9 @@
     "author": "DG65",
     "name": "NRG-Stack WPModbusHub",
     "url": "https://github.com/DG65/NRGWPModbusHub",
-    "version": "0.10.2",
-    "build": 26,
-    "date": 1795170248,
+    "version": "0.10.3",
+    "build": 27,
+    "date": 1798292117,
     "compatibility": {
         "version": "9.0"
     }
